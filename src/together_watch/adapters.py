@@ -21,7 +21,11 @@ class SourceCandidateFailure(RuntimeError):
 
 
 class SourceSamplingFailure(RuntimeError):
-    """Every candidate failed, including one fresh URL resolution."""
+    """The network source could not supply the requested samples."""
+
+    def __init__(self, message: str, *, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 def sample_frames_with_refresh(

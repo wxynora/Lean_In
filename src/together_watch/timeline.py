@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from time import time_ns
 
 from .models import (
     PlaybackSnapshot,
@@ -11,6 +13,36 @@ from .models import (
 
 
 MAX_FUTURE_WINDOW_MS = 120_000
+REPLY_LATENCY_HALF_LIFE_MS = 30 * 60 * 1000
+
+
+def summarize_reply_latencies(samples: Sequence[ReplyLatencySample]) -> ReplyLatencyProfile:
+    """Estimate reply latency from one observation per job in the same session."""
+    if not samples:
+        return ReplyLatencyProfile(sample_count=0, average_latency_ms=0)
+
+    latest = max(
+        reversed(samples),
+        key=lambda sample: sample.observed_at_ms if sample.observed_at_ms is not None else -1,
+    )
+    latest_ms = latest.observed_at_ms or 0
+    weighted_latency = 0.0
+    total_weight = 0.0
+    for sample in samples:
+        timestamp = sample.observed_at_ms
+        age_ms = latest_ms - timestamp if timestamp is not None else 0
+        recency_weight = 0.5 ** (age_ms / REPLY_LATENCY_HALF_LIFE_MS)
+        source_weight = 2 if sample.source == "client_displayed" else 1
+        weight = recency_weight * source_weight
+        weighted_latency += weight * sample.latency_ms
+        total_weight += weight
+
+    return ReplyLatencyProfile(
+        sample_count=len(samples),
+        average_latency_ms=round(weighted_latency / total_weight),
+        latest_latency_ms=latest.latency_ms,
+        latest_source=latest.source,
+    )
 
 
 class ReplyLatencyTracker:
@@ -26,14 +58,19 @@ class ReplyLatencyTracker:
         job_id: str,
         latency_ms: int,
         source: str = "gateway_first_visible",
+        observed_at_ms: int | None = None,
     ) -> ReplyLatencyProfile:
         sample = ReplyLatencySample(
             job_id=job_id,
             session_id=session_id,
             latency_ms=latency_ms,
             source=source,
+            observed_at_ms=time_ns() // 1_000_000 if observed_at_ms is None else observed_at_ms,
         )
         key = (sample.session_id, sample.job_id)
+        previous = self._samples.get(key)
+        if previous and previous.source == "client_displayed" and source == "gateway_first_visible":
+            return self.profile(session_id)
         self._samples.pop(key, None)
         self._samples[key] = sample
         return self.profile(session_id)
@@ -44,17 +81,7 @@ class ReplyLatencyTracker:
             for (sample_session_id, _), sample in self._samples.items()
             if sample_session_id == session_id
         ]
-        if not samples:
-            return ReplyLatencyProfile(sample_count=0, average_latency_ms=0)
-        latest = samples[-1]
-        return ReplyLatencyProfile(
-            sample_count=len(samples),
-            average_latency_ms=round(
-                sum(sample.latency_ms for sample in samples) / len(samples)
-            ),
-            latest_latency_ms=latest.latency_ms,
-            latest_source=latest.source,
-        )
+        return summarize_reply_latencies(samples)
 
     def clear_session(self, session_id: str) -> None:
         for key in [key for key in self._samples if key[0] == session_id]:

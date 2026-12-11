@@ -11,6 +11,7 @@ from together_watch import (
     SampleManager,
     SamplePlan,
     SamplePurpose,
+    SourceSamplingFailure,
     StructuredProviderResult,
     WorkerClaim,
     WorkerProviderError,
@@ -32,6 +33,7 @@ class FakeRuntime:
         self.committed_payload: Mapping[str, Any] | None = None
         self.cancelled_reason = ""
         self.failed: tuple[str, bool] | None = None
+        self.sampling_error: SourceSamplingFailure | None = None
         self.spec = AnalysisWorkSpec(
             purpose=SamplePurpose.ROLLING,
             knowledge_mode=KnowledgeMode.KNOWN,
@@ -78,6 +80,8 @@ class FakeRuntime:
         spec: AnalysisWorkSpec,
     ) -> Sequence[Mapping[str, Any]]:
         self.events.append("load_media")
+        if self.sampling_error is not None:
+            raise self.sampling_error
         return ({"kind": "image", "at_ms": 30_000},)
 
     def record_provider_usage(
@@ -187,6 +191,17 @@ class AnalysisWorkerTests(unittest.TestCase):
         self.assertEqual(self.model.calls, 0)
         self.assertEqual(self.runtime.cancelled_reason, "stale_timeline")
         self.assertEqual(self.runtime.events[-2:], ["cancel", "release"])
+
+    def test_source_failure_is_reported_before_model_usage(self) -> None:
+        self.runtime.sampling_error = SourceSamplingFailure("Bilibili request failed: HTTP 412")
+
+        result = self.worker.run_once()
+
+        self.assertEqual(result.status, WorkerRunStatus.FAILED)
+        self.assertEqual(self.runtime.failed, ("Bilibili request failed: HTTP 412", True))
+        self.assertEqual(self.model.calls, 0)
+        self.assertEqual(self.runtime.usage, [])
+        self.assertEqual(self.runtime.events[-2:], ["fail", "release"])
 
     def test_provider_usage_is_recorded_before_cancelled_commit(self) -> None:
         self.runtime.guard_reasons["before_commit"] = "session_ended"

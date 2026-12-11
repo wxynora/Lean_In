@@ -625,11 +625,14 @@ class ReplyLatencySample:
     session_id: str
     latency_ms: int
     source: str = "gateway_first_visible"
+    observed_at_ms: int | None = None
 
     def __post_init__(self) -> None:
         _require_text("job_id", self.job_id)
         _require_text("session_id", self.session_id)
         _require_non_negative("latency_ms", self.latency_ms)
+        if self.observed_at_ms is not None:
+            _require_non_negative("observed_at_ms", self.observed_at_ms)
         if self.source not in {"gateway_first_visible", "client_displayed"}:
             raise ValueError("reply latency source is unsupported")
 

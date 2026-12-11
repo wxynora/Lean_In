@@ -1,8 +1,79 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
-from .models import ContextEnvelope, PlotChunk, VisualFrame, VisualPanel
+from .models import ContextEnvelope, PlotChunk, VisualFrame, VisualPanel, WatchSession
+
+
+def _current_epoch(session: WatchSession) -> int:
+    return session.snapshot.timeline_epoch if session.snapshot is not None else 0
+
+
+def _current_frames(
+    session: WatchSession, live_frames: Sequence[VisualFrame],
+) -> dict[str, VisualFrame]:
+    return {
+        frame.frame_id: frame
+        for frame in live_frames
+        if (frame.session_id, frame.media_id, frame.timeline_epoch)
+        == (session.session_id, session.media.media_id, _current_epoch(session))
+    }
+
+
+def _epoch_timestamp(event: tuple[int, int] | None, epoch: int) -> str:
+    if event is None or event[0] != epoch:
+        return ""
+    return datetime.fromtimestamp(event[1] / 1000, UTC).isoformat()
+
+
+class VisualStatusTracker:
+    """Separate the host's live frame cache from generation and delivery history."""
+
+    def __init__(self) -> None:
+        self._generated: dict[str, tuple[int, int]] = {}
+        self._delivered: dict[str, tuple[int, int]] = {}
+
+    def record_generation(
+        self, session: WatchSession, live_frames: Sequence[VisualFrame], *, now_ms: int,
+    ) -> None:
+        if len(_current_frames(session, live_frames)) >= 2:
+            event = (_current_epoch(session), now_ms)
+            self._generated[session.session_id] = max(
+                self._generated.get(session.session_id, event), event,
+            )
+
+    def record_delivery(
+        self, session: WatchSession, *, timeline_epoch: int, now_ms: int,
+    ) -> None:
+        if timeline_epoch == _current_epoch(session):
+            event = (timeline_epoch, now_ms)
+            self._delivered[session.session_id] = max(
+                self._delivered.get(session.session_id, event), event,
+            )
+
+    def status(
+        self,
+        session: WatchSession,
+        live_frames: Sequence[VisualFrame],
+        *,
+        generation_error: str = "",
+    ) -> dict[str, str | int]:
+        epoch = _current_epoch(session)
+        positions = [frame.at_ms for frame in _current_frames(session, live_frames).values()]
+        generated_at = _epoch_timestamp(self._generated.get(session.session_id), epoch)
+        delivered_at = _epoch_timestamp(self._delivered.get(session.session_id), epoch)
+        error = generation_error if not generated_at else ""
+        return {
+            "count": len(positions),
+            "covered_from_ms": min(positions, default=0),
+            "covered_until_ms": max(positions, default=0),
+            "generation_status": "ready" if generated_at else "failed" if error else "pending",
+            "generation_ready_at": generated_at,
+            "delivery_status": "delivered" if delivered_at else "pending",
+            "last_delivered_at": delivered_at,
+            "error": error,
+        }
 
 
 def _chunk_midpoint(chunk: PlotChunk) -> int:

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
+from .adapters import SourceSamplingFailure
 from .models import KnowledgeMode, SamplePlan, SamplePurpose
 from .prompts import PromptBundle, build_analysis_prompt
 from .provider_response import StructuredProviderResult
@@ -171,7 +172,19 @@ class AnalysisWorker:
             if cancelled is not None:
                 return cancelled
 
-            media_parts = tuple(self.runtime.load_media_parts(claim, spec))
+            try:
+                media_parts = tuple(self.runtime.load_media_parts(claim, spec))
+            except SourceSamplingFailure as error:
+                cancelled = self._guard_or_cancel(claim, checkpoint="before_provider")
+                if cancelled is not None:
+                    return cancelled
+                reason = str(error)
+                self.runtime.fail_work(claim, reason=reason, retryable=error.retryable)
+                return WorkerRunResult(
+                    status=WorkerRunStatus.FAILED,
+                    work_id=claim.work_id,
+                    reason=reason,
+                )
             cancelled = self._guard_or_cancel(claim, checkpoint="before_provider")
             if cancelled is not None:
                 return cancelled

@@ -277,9 +277,11 @@ When the client actually renders the first assistant text, it may replace that e
 ```
 
 `visible_latency_ms` is measured from the viewer's send action to the first rendered assistant text.
-It must be non-negative. Repeating the same `job_id` replaces that job's sample; it does not increase
-the sample count. The session average becomes the next context window's wall-clock reply lead, and
-playback rate converts it to media time. Before any sample exists, use the configured `reply_lead_ms`.
+It must be non-negative. The displayed timing replaces the same job's provisional sample and has
+twice the source weight. A later provisional sample cannot replace confirmed timing. Weight samples
+relative to the newest observation with a 30-minute half-life. The weighted session average becomes
+the next context window's wall-clock reply lead, and playback rate converts it to media time.
+Before any sample exists, use the configured `reply_lead_ms`.
 Production `ReplyLatencyStore` implementations persist the samples for the session without silently
 truncating their history.
 
@@ -296,6 +298,16 @@ The response is intentionally additive. The reference Web client reads these are
   "client_lease": { "client_seen_at": "...", "expires_at": "...", "valid": true },
   "playback": { "playhead_ms": 90000, "timeline_epoch": 0, "snapshot_seq": 3 },
   "reply_latency": { "sample_count": 2, "average_latency_ms": 12346, "latest_source": "client_displayed" },
+  "visual_context": {
+    "count": 0,
+    "covered_from_ms": 0,
+    "covered_until_ms": 0,
+    "generation_status": "ready",
+    "generation_ready_at": "2026-01-01T00:00:00+00:00",
+    "delivery_status": "delivered",
+    "last_delivered_at": "2026-01-01T00:00:14+00:00",
+    "error": ""
+  },
   "preparation": {
     "stage": "building_card",
     "can_confirm": false,
@@ -323,6 +335,13 @@ The response is intentionally additive. The reference Web client reads these are
 
 Clients render server truth. `pending`, `degraded`, or `failed` analysis must not be shown as ready
 or protected.
+
+`visual_context.count` and its coverage bounds describe live derived frames only. Generation
+becomes `ready` once at least two frames have been available in the current epoch. Its timestamp
+survives cache expiry. The generation status is `failed` if the host reports a current generation
+error before readiness, and `pending` if no outcome is known. Delivery is tracked separately and
+becomes `delivered` only when the host reports successful delivery in that epoch. A seek starts
+both statuses afresh and ignores late delivery from the old epoch.
 
 ## Server-side Network Source Sampling
 
@@ -891,6 +910,12 @@ minutes of reliable coverage. After unlock, schedule full batches toward the ear
 ahead or `content_end_ms`. At the high-water mark, wait until at least one full batch has been consumed
 before scheduling another. Only the final batch ending at `content_end_ms` may be shorter than the
 normal batch span; uploader-added post-credit padding is outside the authorized story range.
+
+With confirmed subtitles, internal rolling frame targets can move to nearby cue midpoints. The
+batch and its audio bounds are unchanged. Bilibili frame samples stop one second before the
+terminal boundary. A completed rolling result that confirms coverage through that last usable point
+can advance the logical coverage to the terminal boundary. Resume may requeue a failed
+server-sourced rolling job for the same live media and epoch if it has no recorded provider call.
 
 ## Versioning and Compatibility
 

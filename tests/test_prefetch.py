@@ -2,10 +2,23 @@ from __future__ import annotations
 
 import unittest
 
-from together_watch import plan_rolling_prefetch
+from together_watch import SamplePlan, align_rolling_sample_plan, plan_rolling_prefetch
 
 
 class RollingPrefetchTests(unittest.TestCase):
+    def test_subtitle_alignment_preserves_range_frame_count_and_audio(self) -> None:
+        plan = SamplePlan(
+            "plan", "watch", "local:fixture", 0, "rolling", "client",
+            0, 60_000, 4, True, media_revision="r1", expires_at="2026-12-11T00:00:00Z",
+            target_timestamps_ms=(0, 20_000, 40_000, 60_000),
+        )
+        aligned = align_rolling_sample_plan(plan, ((29_000, 31_000),))
+
+        self.assertEqual(aligned.target_timestamps_ms, (0, 30_000, 40_000, 60_000))
+        self.assertEqual((aligned.start_ms, aligned.end_ms), (plan.start_ms, plan.end_ms))
+        self.assertTrue(aligned.audio_required)
+        self.assertEqual(aligned.max_frames, plan.max_frames)
+
     def test_prefetches_full_batches_toward_thirty_minutes(self) -> None:
         decision = plan_rolling_prefetch(
             playhead_ms=0,

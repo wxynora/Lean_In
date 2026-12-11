@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from .models import SamplePlan, SamplePurpose
 
 
 DEFAULT_INITIAL_READY_BUFFER_MS = 300_000
@@ -56,3 +59,26 @@ def plan_rolling_prefetch(
         start,
         min(target_until, start + batch_span),
     )
+
+
+def align_rolling_sample_plan(
+    plan: SamplePlan, subtitle_cues_ms: Sequence[tuple[int, int]],
+) -> SamplePlan:
+    """Move interior frame targets to nearby confirmed subtitle cue midpoints."""
+    targets = plan.target_timestamps_ms
+    if plan.purpose is not SamplePurpose.ROLLING or len(targets) < 3 or not subtitle_cues_ms:
+        return plan
+
+    midpoints = {(start + end) // 2 for start, end in subtitle_cues_ms}
+    aligned = [targets[0]]
+    for previous, anchor, following in zip(targets, targets[1:], targets[2:]):
+        # Assign a shared midpoint to the earlier target, preserving frame count.
+        lower = (previous + anchor) // 2
+        upper = (anchor + following) // 2
+        aligned.append(min(
+            (midpoint for midpoint in midpoints if lower < midpoint <= upper),
+            key=lambda midpoint: (abs(midpoint - anchor), midpoint),
+            default=anchor,
+        ))
+    aligned.append(targets[-1])
+    return replace(plan, target_timestamps_ms=tuple(aligned))

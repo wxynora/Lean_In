@@ -117,11 +117,13 @@ class ReplyLatencyTrackerTest(unittest.TestCase):
             session_id="watch-1",
             job_id="job-1",
             latency_ms=8_000,
+            observed_at_ms=0,
         )
         tracker.record(
             session_id="watch-1",
             job_id="job-2",
             latency_ms=12_000,
+            observed_at_ms=1_800_000,
         )
 
         profile = tracker.record(
@@ -129,11 +131,21 @@ class ReplyLatencyTrackerTest(unittest.TestCase):
             job_id="job-1",
             latency_ms=10_000,
             source="client_displayed",
+            observed_at_ms=3_600_000,
         )
 
         self.assertEqual(profile.sample_count, 2)
-        self.assertEqual(profile.average_latency_ms, 11_000)
+        self.assertEqual(profile.average_latency_ms, 10_400)
         self.assertEqual(profile.latest_source, "client_displayed")
+        self.assertEqual(
+            tracker.record(
+                session_id="watch-1",
+                job_id="job-1",
+                latency_ms=8_000,
+                observed_at_ms=3_600_001,
+            ),
+            profile,
+        )
 
 
 if __name__ == "__main__":

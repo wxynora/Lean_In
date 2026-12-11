@@ -3,9 +3,14 @@ from __future__ import annotations
 import unittest
 
 from together_watch import (
+    ClientCapabilities,
     ContextEnvelope,
+    MediaDescriptor,
+    PlaybackSnapshot,
     PlotChunk,
+    SessionMode,
     VisualFrame,
+    WatchCore,
     select_contact_sheet_panels,
 )
 
@@ -22,6 +27,45 @@ def chunk(chunk_id: str, start_ms: int, end_ms: int) -> PlotChunk:
 
 
 class VisualPanelSelectionTest(unittest.TestCase):
+    def test_cache_eviction_preserves_generation_and_delivery_until_seek(self) -> None:
+        core = WatchCore()
+        session = core.create_session(
+            session_id="watch-1",
+            media=MediaDescriptor("media-1", "bilibili_embed", "Demo", 100_000),
+            mode=SessionMode(knowledge_mode="known"),
+            capabilities=ClientCapabilities(playback_snapshot=True),
+        )
+        frames = (
+            VisualFrame("a", session.session_id, session.media.media_id, 0, 10_000),
+            VisualFrame("b", session.session_id, session.media.media_id, 0, 20_000),
+        )
+        visual = core.visual_status
+        self.assertEqual(visual.status(session, (), generation_error="capture failed")[
+            "generation_status"
+        ], "failed")
+
+        visual.record_generation(session, frames, now_ms=1_000)
+        self.assertEqual(visual.status(session, frames)["delivery_status"], "pending")
+        visual.record_delivery(session, timeline_epoch=0, now_ms=2_000)
+
+        expired = visual.status(session, ())
+        self.assertEqual(expired["count"], 0)
+        self.assertEqual(expired["generation_status"], "ready")
+        self.assertEqual(expired["delivery_status"], "delivered")
+        self.assertTrue(expired["last_delivered_at"])
+
+        applied = core.apply_snapshot(session.session_id, PlaybackSnapshot(
+            media_id=session.media.media_id, playhead_ms=30_000, duration_ms=100_000,
+            is_playing=False, playback_rate=1, timeline_epoch=1, snapshot_seq=1,
+            captured_at="2026-12-11T00:00:00Z",
+        ))
+        self.assertTrue(applied.applied)
+        visual.record_delivery(session, timeline_epoch=0, now_ms=3_000)
+        after_seek = visual.status(session, frames)
+        self.assertEqual(after_seek["count"], 0)
+        self.assertEqual(after_seek["generation_status"], "pending")
+        self.assertEqual(after_seek["delivery_status"], "pending")
+
     def test_selects_current_related_and_arrival_frames_without_duplicates(self) -> None:
         current = chunk("current", 35_000, 45_000)
         related = chunk("related", 5_000, 15_000)

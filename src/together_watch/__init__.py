@@ -18,9 +18,12 @@ from .adapters import (
     PlotRecallAdapter,
     ReplyLatencyStore,
     RuntimeStore,
+    SourceCandidateFailure,
+    SourceSamplingFailure,
     StructuredModelProvider,
     SubtitleProvider,
 )
+from .bilibili import BilibiliSource, BilibiliStreams, bilibili_coverage_end
 from .context import build_context_envelope
 from .core import WatchCore, WatchCoreError
 from .costs import (
@@ -87,6 +90,7 @@ from .prefetch import (
     DEFAULT_PREFETCH_AHEAD_MS,
     DEFAULT_ROLLING_BATCH_MS,
     RollingPrefetchDecision,
+    align_rolling_sample_plan,
     plan_rolling_prefetch,
 )
 from .providers import (
@@ -119,8 +123,9 @@ from .timeline import (
     merge_cached_intervals,
     reply_arrival_until_ms,
     scheduled_future_until_ms,
+    summarize_reply_latencies,
 )
-from .visual import select_contact_sheet_panels
+from .visual import VisualStatusTracker, select_contact_sheet_panels
 from .viewing import (
     DEFAULT_COMPLETED_ANALYSIS_TTL_SECONDS,
     ViewingError,
@@ -150,6 +155,8 @@ __all__ = [
     "AnalysisWorkerRuntime",
     "AnalysisWorkSpec",
     "AudioSelection",
+    "BilibiliSource",
+    "BilibiliStreams",
     "Bm25PlotRecall",
     "ClientCapabilities",
     "ClientSampleExporter",
@@ -194,6 +201,8 @@ __all__ = [
     "SessionMode",
     "SessionRuntime",
     "SnapshotApplyResult",
+    "SourceCandidateFailure",
+    "SourceSamplingFailure",
     "StructuredModelProvider",
     "StructuredProviderResult",
     "StructuredResponseError",
@@ -206,6 +215,7 @@ __all__ = [
     "VisualContextMode",
     "VisualFrame",
     "VisualPanel",
+    "VisualStatusTracker",
     "ViewingError",
     "ViewingExitAction",
     "ViewingFrame",
@@ -227,12 +237,14 @@ __all__ = [
     "WorkerRunResult",
     "WorkerRunStatus",
     "build_context_envelope",
+    "bilibili_coverage_end",
     "build_analysis_prompt",
     "build_companion_context_prompt",
     "build_knowledge_prompt",
     "build_knowledge_search_query",
     "create_danmaku_action",
     "advance_through_cached_intervals",
+    "align_rolling_sample_plan",
     "cached_interval_at",
     "deduplicate_subtitle_candidates",
     "derive_work_key",
@@ -250,6 +262,7 @@ __all__ = [
     "split_danmaku_markers",
     "stable_action_id",
     "summarize_analysis_cost",
+    "summarize_reply_latencies",
     "validate_danmaku_action",
     "visible_danmaku_stream_text",
     "ModelProviderConfig",

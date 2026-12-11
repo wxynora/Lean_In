@@ -32,6 +32,7 @@ from .timeline import (
     merge_cached_intervals,
     scheduled_future_until_ms,
 )
+from .visual import VisualStatusTracker
 
 
 class WatchCoreError(RuntimeError):
@@ -52,6 +53,7 @@ class WatchCore:
     def __init__(self, *, recall: PlotRecallAdapter | None = None) -> None:
         self._recall = recall or Bm25PlotRecall()
         self._reply_latencies = ReplyLatencyTracker()
+        self.visual_status = VisualStatusTracker()
         self._sessions: dict[str, WatchSession] = {}
         self._timelines: dict[str, TimelineTracker] = {}
         self._chunks: dict[str, list[PlotChunk]] = {}
@@ -385,6 +387,7 @@ class WatchCore:
         job_id: str,
         latency_ms: int,
         source: str = "gateway_first_visible",
+        observed_at_ms: int | None = None,
     ) -> ReplyLatencyProfile:
         self.get_session(session_id)
         return self._reply_latencies.record(
@@ -392,6 +395,7 @@ class WatchCore:
             job_id=job_id,
             latency_ms=latency_ms,
             source=source,
+            observed_at_ms=observed_at_ms,
         )
 
     def reply_latency_profile(self, session_id: str) -> ReplyLatencyProfile:

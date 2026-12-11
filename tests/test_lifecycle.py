@@ -32,6 +32,28 @@ class WorkCoordinatorTest(unittest.TestCase):
         self.assertIsNone(self.coordinator.claim_next(now_ms=91_001))
         self.assertTrue(self.coordinator.get_session("watch-demo").ended)
 
+    def test_resume_only_requeues_failed_source_work_with_no_provider_call(self) -> None:
+        for work_id, has_usage in (("unpaid", False), ("called", True)):
+            item = self.coordinator.enqueue_work(
+                work_id=work_id, session_id="watch-demo", purpose="rolling",
+                now_ms=2_000, source_managed=True,
+            )
+            claim = self.coordinator.claim_next(now_ms=2_000)
+            self.assertIs(claim, item)
+            if has_usage:
+                self.coordinator.record_provider_usage(
+                    work_id, claim.lease_token, event_key="provider", usage={"provider_calls": 1},
+                )
+            self.assertTrue(self.coordinator.fail_work(
+                work_id, claim.lease_token, now_ms=2_001, reason="source failed",
+            ))
+        self.assertTrue(self.coordinator.retry_source_on_resume("unpaid", now_ms=3_000))
+        self.assertFalse(self.coordinator.retry_source_on_resume("unpaid", now_ms=3_000))
+        self.assertFalse(self.coordinator.retry_source_on_resume("called", now_ms=3_000))
+        next_claim = self.coordinator.claim_next(now_ms=3_000)
+        self.assertEqual(next_claim.work_id, "unpaid")
+        self.assertEqual(self.coordinator.get_work("called").status, WorkStatus.FAILED)
+
     def test_heartbeat_renews_independent_client_lease(self) -> None:
         runtime = self.coordinator.heartbeat("watch-demo", now_ms=80_000)
         self.assertEqual(runtime.client_seen_at_ms, 80_000)

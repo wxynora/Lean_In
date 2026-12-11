@@ -88,10 +88,18 @@ the first candidate for later frames. If every candidate fails, resolve the URLs
 the current frame; do not discard or repeat frames already captured in that batch. Candidate-level
 failures are diagnostic events, while only an all-candidate failure is an alerting failure.
 
-`sample_frames_with_refresh()` implements this provider-neutral ordering and retry contract. A
-Bilibili host can supply a resolver that requests `qn=32` with DASH enabled and selects an AVC stream
-plus its backup URLs. Signed URLs, cookies, and request headers remain inside the host adapter and
-must not appear in logs.
+`sample_frames_with_refresh()` implements this provider-neutral ordering and retry contract.
+`BilibiliSource` supplies a public resolver using the WBI metadata endpoint and a per-instance
+anonymous cookie jar initialized from the Bilibili homepage. It resolves the requested part's CID
+and requests `qn=32` with DASH enabled, preferring AVC within 480p. `resolve_streams()` supplies
+video and audio candidates. `sample_frames()` uses the same resolver with the host's frame extractor.
+Signed URLs and cookies belong inside the host and must stay out of logs and status responses.
+
+`align_rolling_sample_plan()` can be applied before persisting or returning a sampling plan. It
+uses confirmed media-time subtitle cue intervals to move internal targets while preserving the
+audio range and frame count. Bilibili frame extraction samples up to one second before the normal
+content boundary to avoid seeking at physical EOF. On successful analysis, use
+`bilibili_coverage_end()` with the model's confirmed coverage before recording it in the core.
 
 ## Media Identity and Time
 
@@ -246,6 +254,7 @@ restart scans using the lease, not only `ended_at`, so abandoned historical sess
 ```text
 queued --claim--> running --valid commit--> done
    |                 |
+   |                 +--> failed --eligible source resume--> queued
    |                 +--> cancel_requested / stale / expired --> cancelled
    +--> end/expiry -------------------------------------------> cancelled
 ```
@@ -266,6 +275,12 @@ cost, but it must still reject the stale result and avoid recording it as a comm
 Usage accounting should be written only for provider calls that actually occurred, immediately after
 the provider response and before the post-call liveness check. Make provider-event writes idempotent
 so retries count distinct calls while duplicate completion handling does not count one call twice.
+
+`AnalysisWorker` reports `SourceSamplingFailure` through the host's failure callback before any
+model call and releases its samples. A host that resumes a viewing can call
+`WorkCoordinator.retry_source_on_resume()` for a failed, server-sourced rolling job in the
+current media and epoch. The coordinator reuses that job and issues a new lease when claimed.
+Provider usage, an expired lease, and changed media or epoch prevent requeueing.
 
 The session ledger covers analysis, knowledge-card/search, and subtitle-provider calls. Track
 `complete` (no queued/running work) separately from `pricing_complete` (every real call supplied a
@@ -299,14 +314,22 @@ The host builds separate context regions:
 
 Visible replies stop at `reply_arrival_until_ms`. Scheduled-future material never enters visible
 reply context. The configured reply lead is the initial fallback. After replies have been observed,
-the current session's average first-visible latency replaces that fallback, is adjusted by playback
-rate, and cannot expose more than two media minutes. Store one sample per chat job; a client-displayed
-sample replaces the gateway first-visible estimate for that same job instead of adding a duplicate.
+the current session's weighted first-visible latency replaces that fallback, is adjusted by playback
+rate, and cannot expose more than two media minutes. Samples have a 30-minute half-life relative to
+the latest observation. Client-displayed timing replaces the same job's gateway estimate and has
+twice its source weight. Persist the observation time with each sample, and use
+`summarize_reply_latencies()` if the host stores samples independently of `WatchCore`.
 
 Visual context uses the same envelope. The portable selector chooses at most four deduplicated frames
 for current plot, the top recalled plot, expected-arrival plot, and the reply-arrival boundary. It
 rejects frames from another session, media, epoch, or beyond the visible boundary. Image composition,
 storage, and model transport remain host responsibilities.
+
+`WatchCore.visual_status` tracks generation and delivery for the current epoch. After writing
+derived frames, pass the current live cache to `record_generation()`. After successful visual
+delivery, call `record_delivery()` with that delivery's epoch. For status, pass the current live
+frames to `status()` and expose the result under `visual_context`. Cache pruning removes frame
+positions from status while preserving the generation and delivery timestamps for that epoch.
 
 Recall candidates are scoped to the active session, current media, current epoch, cached plot chunks,
 and already watched range. They are not long-term memory or global chat-history search.

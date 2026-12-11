@@ -13,6 +13,7 @@ class WorkStatus(str, Enum):
     RUNNING = "running"
     DONE = "done"
     CANCELLED = "cancelled"
+    FAILED = "failed"
 
 
 @dataclass(slots=True)
@@ -39,6 +40,8 @@ class WorkItem:
     cancel_reason: str = ""
     lease_token: str = ""
     usage: dict = field(default_factory=dict)
+    source_managed: bool = False
+    failure_reason: str = ""
 
 
 class LifecycleError(RuntimeError):
@@ -117,6 +120,7 @@ class WorkCoordinator:
         purpose: str,
         now_ms: int,
         epoch_sensitive: bool = True,
+        source_managed: bool = False,
     ) -> WorkItem:
         with self._lock:
             allowed, reason = self.schedule_eligibility(session_id, now_ms=now_ms)
@@ -132,9 +136,47 @@ class WorkCoordinator:
                 timeline_epoch=runtime.timeline_epoch,
                 purpose=purpose,
                 epoch_sensitive=epoch_sensitive,
+                source_managed=source_managed,
             )
             self._work[work_id] = item
             return item
+
+    def fail_work(
+        self, work_id: str, lease_token: str, *, now_ms: int, reason: str,
+    ) -> bool:
+        with self._lock:
+            if self.guard_work(work_id, lease_token, now_ms=now_ms):
+                return False
+            item = self.get_work(work_id)
+            item.status = WorkStatus.FAILED
+            item.failure_reason = reason
+            item.lease_token = ""
+            return True
+
+    def retry_source_on_resume(self, work_id: str, *, now_ms: int) -> bool:
+        """Requeue the same rolling work once per failure if no model call was recorded."""
+        with self._lock:
+            item = self.get_work(work_id)
+            if (
+                item.status is not WorkStatus.FAILED
+                or item.purpose != "rolling"
+                or not item.source_managed
+                or item.cancel_requested
+                or any(item.usage.get(key) for key in (
+                    "recorded_events", "provider_calls", "input_tokens",
+                    "output_tokens", "total_tokens", "cost_usd",
+                ))
+            ):
+                return False
+            session = self.get_session(item.session_id)
+            allowed, _ = self.schedule_eligibility(item.session_id, now_ms=now_ms)
+            if not allowed or (item.media_id, item.timeline_epoch) != (
+                session.media_id, session.timeline_epoch,
+            ):
+                return False
+            item.status = WorkStatus.QUEUED
+            item.failure_reason = ""
+            return True
 
     def claim_next(self, *, now_ms: int) -> WorkItem | None:
         with self._lock:
